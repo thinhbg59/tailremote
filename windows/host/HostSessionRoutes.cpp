@@ -652,7 +652,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto token = r.get_param_value("token");
         auto opened = token.empty() ? std::nullopt : transfer.openDownload(token);
         if (!opened) return replyError(res, "File is no longer available.", 404);
-        if (!res.file(opened->handle, mimeTypeForPath(opened->name)))
+        if (!res.file(opened->handle, "application/octet-stream"))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
         for (unsigned char c : opened->name) {
