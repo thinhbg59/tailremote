@@ -40,6 +40,7 @@ import android.widget.Toast;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
+import com.tailremote.android.QrCaptureActivity;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -228,8 +229,9 @@ public final class MainActivity extends Activity {
         scanner.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
         scanner.setPrompt("Đưa mã QR TailRemote vào khung quét");
         scanner.setBeepEnabled(true);
-        scanner.setOrientationLocked(false);
+        scanner.setOrientationLocked(true);
         scanner.setBarcodeImageEnabled(false);
+        scanner.setCaptureActivity(QrCaptureActivity.class);
         scanner.initiateScan();
     }
 
