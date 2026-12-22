@@ -91,6 +91,6 @@ private:
     mutable std::mutex probedFoldersMutex_;
     mutable std::vector<ProbedFolderEntry> probedFolders_;
     DWORD lastSeq_ = 0;
-    std::vector<std::pair<std::string, DownloadEntry>> downloads_;
+    mutable std::vector<std::pair<std::string, DownloadEntry>> downloads_;
 };
 }
