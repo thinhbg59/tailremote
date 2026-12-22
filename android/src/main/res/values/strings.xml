@@ -1,0 +1,4 @@
+<resources>
+    <string name="update_version">Cập nhật %1$s</string>
+    <string name="install_version">Cài đặt %1$s</string>
+</resources>

@@ -3,12 +3,16 @@
 #include "I18n.h"
 #include "Service.h"
 #include "WinFs.h"
+#include "transfer/TransferPath.h"
 #include <objbase.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
+#include <string_view>
+#include <vector>
 
 namespace tv::host_detail {
 namespace {
@@ -64,6 +68,64 @@ bool parseFiniteDouble(const std::string& raw, double& out) {
     if (!end || end == raw.c_str() || *end != '\0' || !std::isfinite(v)) return false;
     out = v;
     return true;
+}
+
+std::string mimeTypeForPath(const std::string& name) {
+    auto dot = name.find_last_of('.');
+    if (dot == std::string::npos) return "application/octet-stream";
+    std::string ext = name.substr(dot);
+    for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".txt" || ext == ".log" || ext == ".csv") return "text/plain";
+    if (ext == ".html" || ext == ".htm") return "text/html";
+    if (ext == ".json") return "application/json";
+    if (ext == ".xml") return "application/xml";
+    if (ext == ".pdf") return "application/pdf";
+    if (ext == ".zip") return "application/zip";
+    if (ext == ".rar") return "application/vnd.rar";
+    if (ext == ".7z") return "application/x-7z-compressed";
+    if (ext == ".gz" || ext == ".tgz") return "application/gzip";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".png") return "image/png";
+    if (ext == ".gif") return "image/gif";
+    if (ext == ".webp") return "image/webp";
+    if (ext == ".svg") return "image/svg+xml";
+    if (ext == ".mp4") return "video/mp4";
+    if (ext == ".webm") return "video/webm";
+    if (ext == ".mov") return "video/quicktime";
+    if (ext == ".mp3") return "audio/mpeg";
+    if (ext == ".wav") return "audio/wav";
+    if (ext == ".m4a") return "audio/mp4";
+    if (ext == ".js") return "text/javascript";
+    if (ext == ".css") return "text/css";
+    if (ext == ".c" || ext == ".h" || ext == ".cpp" || ext == ".hpp") return "text/plain";
+    return "application/octet-stream";
+}
+
+double unixTime(const FILETIME& value) {
+    ULARGE_INTEGER raw{};
+    raw.LowPart = value.dwLowDateTime;
+    raw.HighPart = value.dwHighDateTime;
+    constexpr uint64_t kWindowsToUnix100ns = 116444736000000000ULL;
+    if (raw.QuadPart <= kWindowsToUnix100ns) return 0;
+    return static_cast<double>(raw.QuadPart - kWindowsToUnix100ns) / 10000000.0;
+}
+
+std::optional<std::vector<std::string>> parseBrowseSegments(const std::string& raw) {
+    if (raw.empty()) return std::vector<std::string>{};
+    return transfer_path::parseSafeRelativePath(raw, /*percentDecode=*/false);
+}
+
+std::optional<std::wstring> browseDirectoryFor(const std::vector<std::string>& segments) {
+    if (segments.empty()) return std::wstring{};
+    if (segments.front().size() != 1 ||
+        !std::isalpha(static_cast<unsigned char>(segments.front().front()))) return std::nullopt;
+    std::wstring directory;
+    directory.push_back(static_cast<wchar_t>(std::toupper(static_cast<unsigned char>(segments.front().front()))));
+    directory += L":\\";
+    for (size_t i = 1; i < segments.size(); ++i) directory = fs::join(directory, i18n::toWide(segments[i]));
+    directory = fs::normalize(directory);
+    if (fs::isReparsePoint(directory) || !fs::isDirectory(directory)) return std::nullopt;
+    return directory;
 }
 
 RECT resolveDisplayBounds(const std::string& displayId) {
@@ -452,6 +514,64 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         return replyError(res, "Expected clipboard text, html, or files", 400);
     });
+    srv.Get("/api/files/browse", [&](const Req& r, Res& res){
+        const auto parsed = parseBrowseSegments(r.get_param_value("path"));
+        if (!parsed) return replyError(res, "Invalid browse path.", 400);
+        const auto& segments = *parsed;
+        auto directory = browseDirectoryFor(segments);
+        if (!directory) return replyError(res, "Directory not found.", 404);
+
+        auto doc = MutJsonDoc::object();
+        doc.root().set("path", transfer_path::joinPosixRelativePath(segments));
+        auto items = doc.root().addArr("items");
+
+        auto addDirectory = [&](const std::string& name, const std::string& path, const FILETIME& modified) {
+            auto item = items.pushObj();
+            item.set("name", name)
+                .set("type", "directory")
+                .set("kind", "folder")
+                .set("path", path)
+                .set("size", uint64_t{0})
+                .set("modified", unixTime(modified));
+        };
+
+        if (segments.empty()) {
+            const DWORD drives = GetLogicalDrives();
+            for (int i = 0; i < 26; ++i) {
+                if ((drives & (1u << i)) == 0) continue;
+                const wchar_t letter = static_cast<wchar_t>(L'A' + i);
+                std::wstring root{letter, L':', L'\\'};
+                if (GetDriveTypeW(root.c_str()) == DRIVE_NO_ROOT_DIR) continue;
+                WIN32_FILE_ATTRIBUTE_DATA data{};
+                FILETIME modified{};
+                if (GetFileAttributesExW(root.c_str(), GetFileExInfoStandard, &data)) modified = data.ftLastWriteTime;
+                addDirectory(std::string(1, static_cast<char>(letter)) + ":", std::string(1, static_cast<char>(letter)), modified);
+            }
+        } else {
+            fs::forEachDirEntry(*directory, [&](const fs::DirEntry& entry) {
+                if (entry.isReparsePoint() || (entry.attrs & FILE_ATTRIBUTE_HIDDEN) != 0) return;
+                const std::string name = i18n::toUtf8(entry.name);
+                if (name.empty()) return;
+                const std::string relative = transfer_path::joinPosixRelativePath(segments) + "/" + name;
+                if (entry.isDirectory()) {
+                    addDirectory(name, relative, entry.lastWriteTime);
+                    return;
+                }
+                auto registered = transfer.registerBrowserDownload(entry.path);
+                if (!registered) return;
+                auto item = items.pushObj();
+                item.set("name", registered->name)
+                    .set("type", "file")
+                    .set("kind", mimeTypeForPath(registered->name))
+                    .set("path", relative)
+                    .set("size", registered->size)
+                    .set("modified", unixTime(entry.lastWriteTime))
+                    .set("token", registered->token)
+                    .set("mime", mimeTypeForPath(registered->name));
+            });
+        }
+        reply(res, doc);
+    });
     srv.Post("/api/files/upload", [&](const Req& r, Res& res, const http::ContentReader& reader){
         std::string filename = r.get_header_value("X-Filename");
         if (filename.empty()) filename = "file";
@@ -532,7 +652,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto token = r.get_param_value("token");
         auto opened = token.empty() ? std::nullopt : transfer.openDownload(token);
         if (!opened) return replyError(res, "File is no longer available.", 404);
-        if (!res.file(opened->handle, "application/octet-stream"))
+        if (!res.file(opened->handle, mimeTypeForPath(opened->name)))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
         for (unsigned char c : opened->name) {

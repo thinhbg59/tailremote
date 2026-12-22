@@ -25,6 +25,12 @@ public:
         uint64_t size = 0;
     };
 
+    struct BrowserDownload {
+        std::string token;
+        std::string name;
+        uint64_t size = 0;
+    };
+
     struct UploadFile {
         HANDLE handle = INVALID_HANDLE_VALUE;
         std::wstring path;
@@ -54,6 +60,7 @@ public:
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
     std::optional<OpenedDownload> openDownload(const std::string& token) const;
+    std::optional<BrowserDownload> registerBrowserDownload(const std::wstring& path) const;
     std::optional<std::vector<uint8_t>> pollClipboard();
     static int runReadClipboardFilesHelper();
 

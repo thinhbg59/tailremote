@@ -8,9 +8,11 @@ android {
         applicationId "com.tailremote.android"
         minSdk 23
         targetSdk 34
-        versionCode 1
-        versionName "0.1.0"
+        versionCode 2
+        versionName "0.2.0"
     }
+
+    buildFeatures { buildConfig true }
 
     buildTypes {
         release {
@@ -27,5 +29,31 @@ android {
     dependencies {
         implementation "com.journeyapps:zxing-android-embedded:4.3.0"
         implementation "androidx.core:core:1.12.0"
+        testImplementation "junit:junit:4.13.2"
+        testImplementation "org.json:json:20240303"
+    }
+}
+
+// Keep the update metadata tied to the packaged APK, independent of the macOS tag.
+tasks.register("packageAndroidUpdate") {
+    dependsOn "assembleDebug"
+    doLast {
+        def dir = file("$buildDir/outputs/apk/debug")
+        def output = new groovy.json.JsonSlurper().parse(new File(dir, "output-metadata.json"))
+        assert output.elements.size() == 1
+        def build = output.elements[0]
+        def dest = rootProject.file("dist/android")
+        dest.mkdirs()
+        def apk = new File(dest, "TailRemote-android-debug.apk")
+        java.nio.file.Files.copy(new File(dir, build.outputFile).toPath(), apk.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        def manifest = [
+            applicationId: output.applicationId,
+            versionCode: build.versionCode,
+            versionName: build.versionName,
+            sha256: java.security.MessageDigest.getInstance("SHA-256").digest(apk.bytes).encodeHex().toString()
+        ]
+        new File(dest, "android.json").setText(
+                groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(manifest)) + "\n", "UTF-8")
     }
 }

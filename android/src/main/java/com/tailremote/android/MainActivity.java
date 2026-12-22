@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private static final String DEFAULT_SCHEME_HINT = "https://host:7443";
 
     private WebView webView;
+    private AppUpdater updater;
     private EditText urlInput;
     private ValueCallback<Uri[]> pendingFileCallback;
     private View fullscreenView;
@@ -94,13 +95,18 @@ public final class MainActivity extends Activity {
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         root.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView subtitle = text("Android viewer", 16, Color.rgb(161, 161, 170));
-        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(-1, -2);
-        subtitleParams.topMargin = dp(5);
-        root.addView(subtitle, subtitleParams);
+        LinearLayout versionRow = new LinearLayout(this);
+        versionRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView subtitle = text("Android " + BuildConfig.VERSION_NAME, 14, Color.rgb(161, 161, 170));
+        versionRow.addView(subtitle, new LinearLayout.LayoutParams(0, -2, 1));
+        Button update = compactButton("Kiểm tra cập nhật");
+        update.setTextColor(Color.rgb(96, 165, 250));
+        versionRow.addView(update, new LinearLayout.LayoutParams(-2, dp(48)));
+        root.addView(versionRow, new LinearLayout.LayoutParams(-1, -2));
+        updater = new AppUpdater(this, update);
 
         TextView instructions = text("Dán URL TailRemote của máy cần điều khiển. Ví dụ https://host:7443", 15, Color.rgb(161, 161, 170));
-        instructions.setPadding(0, dp(30), 0, dp(12));
+        instructions.setPadding(0, dp(14), 0, dp(12));
         root.addView(instructions, new LinearLayout.LayoutParams(-1, -2));
 
         urlInput = new EditText(this);
@@ -135,6 +141,9 @@ public final class MainActivity extends Activity {
         clearParams.topMargin = dp(8);
         inputActions.addView(clear, clearParams);
         Button scan = compactButton("Quét QR");
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            scan.setVisibility(View.GONE);
+        }
         scan.setOnClickListener(v -> scanQr());
         LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(dp(96), dp(44));
         scanParams.leftMargin = dp(8);
@@ -279,6 +288,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showViewer(Uri uri) {
+        updater.close();
+        updater = null;
         webView = new WebView(this);
         webView.setBackgroundColor(Color.BLACK);
         WebSettings settings = webView.getSettings();
@@ -292,7 +303,7 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        settings.setUserAgentString(settings.getUserAgentString() + " TailRemoteAndroid/0.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " TailRemoteAndroid/" + BuildConfig.VERSION_NAME);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -496,6 +507,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        if (updater != null) updater.close();
+        super.onDestroy();
+    }
+
+    @Override
     public void onBackPressed() {
         if (fullscreenView != null) {
             leaveFullscreen();
@@ -511,6 +528,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == AppUpdater.INSTALL_PERMISSION) {
+            if (updater != null) updater.permissionResult();
+            return;
+        }
         IntentResult scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
         if (scanResult != null) {
             String contents = scanResult.getContents();
@@ -559,13 +580,15 @@ public final class MainActivity extends Activity {
     }
 
     private void hideSystemUi() {
-        WindowInsetsController controller = getWindow().getInsetsController();
-        if (controller != null) {
-            controller.hide(WindowInsets.Type.systemBars());
-            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                return;
+            }
         }
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
     private void leaveFullscreen() {

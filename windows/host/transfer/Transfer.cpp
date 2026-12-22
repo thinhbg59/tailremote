@@ -662,4 +662,20 @@ std::optional<Transfer::OpenedDownload> Transfer::openDownload(const std::string
     return OpenedDownload{h, found->name, static_cast<uint64_t>(sz.QuadPart)};
 }
 
+std::optional<Transfer::BrowserDownload> Transfer::registerBrowserDownload(const std::wstring& path) const {
+    if (path.empty() || fs::isReparsePoint(path) || !fs::isRegularFile(path)) return std::nullopt;
+    uint64_t size = 0;
+    if (!fs::fileSize(path, size)) return std::nullopt;
+    const std::string name = i18n::toUtf8(fs::filename(path));
+    if (name.empty()) return std::nullopt;
+    const std::string token = randomToken();
+    {
+        std::lock_guard lock(mutex_);
+        constexpr size_t kMaxBrowserDownloads = 512;
+        while (downloads_.size() >= kMaxBrowserDownloads) downloads_.erase(downloads_.begin());
+        downloads_.emplace_back(token, DownloadEntry{fs::normalize(path), name});
+    }
+    return BrowserDownload{token, name, size};
+}
+
 } // namespace tv
