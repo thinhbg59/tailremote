@@ -348,12 +348,12 @@ extension HostController {
         }
         let entries = try FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey, .contentModificationDateKey],
             options: []
         )
         var items: [[String: Any]] = []
         for url in entries {
-            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey])
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey, .contentModificationDateKey])
             if values.isSymbolicLink == true { continue }
             let name = url.lastPathComponent
             guard !name.isEmpty else { continue }
@@ -362,16 +362,27 @@ extension HostController {
             // the normal hidden-file behavior everywhere else.
             if values.isHidden == true && !(segments.isEmpty && name == "Volumes") { continue }
             let relative = (segments + [name]).joined(separator: "/")
+            let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
             if values.isDirectory == true {
-                items.append(["name": name, "type": "directory", "path": relative])
+                items.append([
+                    "name": name,
+                    "type": "directory",
+                    "kind": "folder",
+                    "path": relative,
+                    "size": 0,
+                    "modified": modified,
+                ])
             } else if let registered = transfer.registerBrowserDownload(url: url) {
                 let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
                     ?? "application/octet-stream"
+                let kind = UTType(filenameExtension: url.pathExtension)?.identifier ?? "public.data"
                 items.append([
                     "name": registered.name,
                     "type": "file",
+                    "kind": kind,
                     "path": relative,
                     "size": registered.size,
+                    "modified": modified,
                     "token": registered.token,
                     "mime": mime,
                 ])
