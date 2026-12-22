@@ -2,11 +2,13 @@ package com.tailremote.android;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -36,6 +38,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 
@@ -49,6 +54,7 @@ import java.util.regex.Pattern;
 /** Android viewer shell for the existing TailRemote WebRTC viewer. */
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 4101;
+    private static final int CAMERA_PERMISSION_REQUEST = 4102;
     private static final String LAST_URL = "last_url";
     private static final String HOST_HISTORY = "host_history";
     private static final int MAX_HOST_HISTORY = 8;
@@ -127,6 +133,12 @@ public final class MainActivity extends Activity {
         clearParams.leftMargin = dp(8);
         clearParams.topMargin = dp(8);
         inputActions.addView(clear, clearParams);
+        Button scan = compactButton("Quét QR");
+        scan.setOnClickListener(v -> scanQr());
+        LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(dp(96), dp(44));
+        scanParams.leftMargin = dp(8);
+        scanParams.topMargin = dp(8);
+        inputActions.addView(scan, scanParams);
         root.addView(inputActions, new LinearLayout.LayoutParams(-1, dp(52)));
 
         ArrayList<String> history = loadHostHistory();
@@ -205,6 +217,20 @@ public final class MainActivity extends Activity {
             }
         }
         Toast.makeText(this, "Clipboard không có URL", Toast.LENGTH_SHORT).show();
+    }
+
+    private void scanQr() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
+            return;
+        }
+        IntentIntegrator scanner = new IntentIntegrator(this);
+        scanner.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
+        scanner.setPrompt("Đưa mã QR TailRemote vào khung quét");
+        scanner.setBeepEnabled(true);
+        scanner.setOrientationLocked(false);
+        scanner.setBarcodeImageEnabled(false);
+        scanner.initiateScan();
     }
 
     private ArrayList<String> loadHostHistory() {
@@ -483,6 +509,25 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        IntentResult scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+        if (scanResult != null) {
+            String contents = scanResult.getContents();
+            if (contents == null || contents.trim().isEmpty()) {
+                Toast.makeText(this, "Đã hủy quét QR", Toast.LENGTH_SHORT).show();
+            } else {
+                Uri scanned = Uri.parse(contents.trim());
+                if (isHttpUri(scanned) && scanned.getHost() != null) {
+                    if (urlInput != null) {
+                        urlInput.setText(contents.trim());
+                        urlInput.setSelection(urlInput.length());
+                    }
+                    Toast.makeText(this, "Đã nhận URL từ QR", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "QR không chứa URL TailRemote hợp lệ", Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQUEST && pendingFileCallback != null) {
             Uri[] results = null;
             if (resultCode == RESULT_OK && data != null) {
@@ -496,6 +541,18 @@ public final class MainActivity extends Activity {
             }
             pendingFileCallback.onReceiveValue(results);
             pendingFileCallback = null;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == CAMERA_PERMISSION_REQUEST) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                scanQr();
+            } else {
+                Toast.makeText(this, "Cần quyền camera để quét QR", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
