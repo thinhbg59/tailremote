@@ -53,8 +53,10 @@ const matchers = [
   ['linux-arch-x86_64', (f) => /^tailremote-.*\.pkg\.tar\.zst$/.test(f)],
 ];
 
-const required = [`TailRemote-${version}-arm64.zip`, `TailRemote-${version}-arm64.dmg`,
-  `TailRemote-${version}-windows-x64.zip`, `TailRemote-${version}-windows-x64-setup.exe`];
+// macOS is the host updater's baseline artifact. Windows artifacts can be
+// absent for draft or externally signed releases, while still allowing the
+// manifest to publish the platforms that are available.
+const required = [`TailRemote-${version}-arm64.zip`, `TailRemote-${version}-arm64.dmg`];
 const missing = required.filter(name => !files.includes(name));
 if (missing.length) throw new Error('Missing release artifacts: ' + missing.join(', '));
 const platforms = {};

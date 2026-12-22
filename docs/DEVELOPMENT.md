@@ -18,7 +18,7 @@ gradle :android:assembleDebug
 adb install -r android/build/outputs/apk/debug/android-debug.apk
 ```
 
-Launch `TailRemote` on the device, enter the host URL shown by the desktop host, and tap **Connect**. The last eight host URLs are saved locally and can be selected again from **Host gần đây**. The URL field also includes **Dán** and **Xóa** actions. The Android app uses the existing web viewer, so host-side WebRTC signaling and input behavior stay in one code path.
+Launch `TailRemote` on the device, enter the host URL shown by the desktop host, and tap **Connect**. The last eight host URLs are saved locally and can be selected again from **Host gần đây**. The URL field also includes **Dán** and **Xóa** actions. During a session, the vertical upload and download buttons open the Android file picker or host file browser. Uploads go to the host's Downloads folder. The browser shows standard folder and MIME-aware file icons, supports `/Volumes` for mounted external drives, and downloads selected files to Android with their original names and formats. The Android app uses the existing web viewer, so host-side WebRTC signaling and input behavior stay in one code path.
 
 ### macOS
 Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):

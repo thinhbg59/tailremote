@@ -277,6 +277,8 @@ final class HostController {
                 response = stats
             case ("GET", "/api/drop-target"), ("POST", "/api/drop-target"):
                 response = try await handleDropTarget(req)
+            case ("GET", "/api/files/browse"):
+                response = try handleFileBrowse(req)
             case ("POST", "/api/clipboard"):
                 response = try await handleClipboardPost(req)
             case ("POST", "/api/displays"):

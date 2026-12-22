@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import UniformTypeIdentifiers
 
 extension HostController {
     private static let supportedFrameRates = [30, 60, 90, 120]
@@ -321,6 +322,68 @@ extension HostController {
             transfer.registerProbedFolder(folderPath)
         }
         return probed.jsonObject
+    }
+
+    @inline(never)
+    func handleFileBrowse(_ req: HostRequest) throws -> Any {
+        let rawPath = req.query["path"] ?? ""
+        let segments: [String]
+        if rawPath.isEmpty {
+            segments = []
+        } else {
+            guard let safe = PlatformTransfer.parseSafeRelativePath(rawPath, percentDecode: false) else {
+                throw PlatformError("Invalid browse path.", status: 400)
+            }
+            segments = safe
+        }
+        // The browser starts at the real filesystem root. This keeps mounted
+        // drives such as /Volumes/ThinhDevHD reachable alongside /Users.
+        let filesystemRoot = URL(fileURLWithPath: "/", isDirectory: true).standardizedFileURL
+        let directory = segments.reduce(filesystemRoot) { $0.appendingPathComponent($1, isDirectory: true) }
+            .standardizedFileURL
+        guard directory.path == filesystemRoot.path || directory.path.hasPrefix(filesystemRoot.path),
+              let directoryValues = try? directory.resourceValues(forKeys: [.isDirectoryKey]),
+              directoryValues.isDirectory == true else {
+            throw PlatformError("Directory not found.", status: 404)
+        }
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey],
+            options: []
+        )
+        var items: [[String: Any]] = []
+        for url in entries {
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey])
+            if values.isSymbolicLink == true { continue }
+            let name = url.lastPathComponent
+            guard !name.isEmpty else { continue }
+            // macOS marks the mount directory itself as hidden in some
+            // configurations. Keep it visible at the root while retaining
+            // the normal hidden-file behavior everywhere else.
+            if values.isHidden == true && !(segments.isEmpty && name == "Volumes") { continue }
+            let relative = (segments + [name]).joined(separator: "/")
+            if values.isDirectory == true {
+                items.append(["name": name, "type": "directory", "path": relative])
+            } else if let registered = transfer.registerBrowserDownload(url: url) {
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+                    ?? "application/octet-stream"
+                items.append([
+                    "name": registered.name,
+                    "type": "file",
+                    "path": relative,
+                    "size": registered.size,
+                    "token": registered.token,
+                    "mime": mime,
+                ])
+            }
+        }
+        items.sort {
+            let lhsDir = ($0["type"] as? String) == "directory"
+            let rhsDir = ($1["type"] as? String) == "directory"
+            if lhsDir != rhsDir { return lhsDir }
+            return (($0["name"] as? String) ?? "").localizedStandardCompare(($1["name"] as? String) ?? "") == .orderedAscending
+        }
+        return ["path": segments.joined(separator: "/"), "items": items]
     }
 
     @inline(never)

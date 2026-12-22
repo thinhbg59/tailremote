@@ -519,6 +519,7 @@ jobs:
         run: |
           mkdir -p latest-aliases
           V="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.dmg" ]] && cp "release-artifacts/TailRemote-${V}-arm64.dmg" "latest-aliases/TailRemote-arm64.dmg"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.zip" ]] && cp "release-artifacts/TailRemote-${V}-arm64.zip" "latest-aliases/TailRemote-arm64.zip"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.tar.xz" ]] && cp "release-artifacts/TailRemote-${V}-arm64.tar.xz" "latest-aliases/TailRemote-arm64.tar.xz"
@@ -533,6 +534,13 @@ jobs:
           [[ -f "release-artifacts/tailremote_${V}_arm64.deb" ]] && cp "release-artifacts/tailremote_${V}_arm64.deb" "latest-aliases/tailremote-arm64.deb"
           (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst tailremote_*.deb > SHA256SUMS.txt)
           (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
+          node scripts/generate-latest-json.mjs \
+            --version "$V" \
+            --tag "$TAG" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --artifacts-dir release-artifacts \
+            --notes "TailRemote ${V}" \
+            --output latest-aliases/latest.json
           ls -la release-artifacts latest-aliases
 
       - name: Create GitHub Release

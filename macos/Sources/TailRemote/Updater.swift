@@ -6,7 +6,9 @@ final class AppUpdater {
     static let shared = AppUpdater()
     static let didChangeNotification = Notification.Name("TailRemoteAppUpdaterDidChange")
 
-    static let manifestURL = URL(string: "https://updates.tailremote.com/latest.json")!
+    // Releases are published by the repository owner. GitHub's latest asset
+    // URL always resolves to the manifest attached to the newest release.
+    static let manifestURL = URL(string: "https://github.com/thinhbg59/tailremote/releases/latest/download/latest.json")!
 
     enum State: Equatable {
         case idle

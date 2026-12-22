@@ -535,6 +535,28 @@ final class PlatformTransfer {
         downloads[token]
     }
 
+    /// Registers a regular file for a short-lived browser download.
+    /// The file browser validates the visible path and skips symlinks before
+    /// exposing a token, which also permits mounted volumes under /Volumes.
+    @discardableResult
+    func registerBrowserDownload(url: URL) -> (token: String, name: String, size: Int64)? {
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+        guard canonical.path.hasPrefix("/"),
+              Self.lstatMode(at: canonical.path) == S_IFREG,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: canonical.path),
+              let size = attrs[.size] as? Int64 else { return nil }
+        let token = UUID().uuidString
+        let entry = DownloadEntry(url: canonical, name: canonical.lastPathComponent, size: size)
+        let maxEntries = 64
+        while downloadOrder.count >= maxEntries {
+            let oldest = downloadOrder.removeFirst()
+            downloads.removeValue(forKey: oldest)
+        }
+        downloads[token] = entry
+        downloadOrder.append(token)
+        return (token, entry.name, size)
+    }
+
     static func htmlContainsMedia(_ html: String) -> Bool {
         html.range(
             of: #"<(?:img|svg|picture|canvas|video|object)\b|data:image/"#,

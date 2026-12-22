@@ -28,6 +28,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.URLUtil;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -40,6 +41,10 @@ import org.json.JSONException;
 
 import java.util.ArrayList;
 import java.util.Locale;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Android viewer shell for the existing TailRemote WebRTC viewer. */
 public final class MainActivity extends Activity {
@@ -265,6 +270,12 @@ public final class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (isHttpUri(Uri.parse(url))) injectAndroidFilePicker(view);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 if (isHttpUri(target)) return false;
@@ -339,7 +350,10 @@ public final class MainActivity extends Activity {
                 String cookies = CookieManager.getInstance().getCookie(url);
                 if (cookies != null) request.addRequestHeader("Cookie", cookies);
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "tailremote-download");
+                request.setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS,
+                        downloadFileName(url, contentDisposition, mimeType)
+                );
                 ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
                 Toast.makeText(MainActivity.this, "Đang tải xuống…", Toast.LENGTH_SHORT).show();
             }
@@ -347,6 +361,99 @@ public final class MainActivity extends Activity {
 
         setContentView(webView);
         webView.loadUrl(uri.toString());
+    }
+
+    private static String downloadFileName(String url, String contentDisposition, String mimeType) {
+        String filename = null;
+        if (contentDisposition != null) {
+            Matcher encoded = Pattern.compile("filename\\*\\s*=\\s*UTF-8''([^;]+)", Pattern.CASE_INSENSITIVE)
+                    .matcher(contentDisposition);
+            if (encoded.find()) {
+                try {
+                    filename = URLDecoder.decode(encoded.group(1).trim(), StandardCharsets.UTF_8.name());
+                } catch (Exception ignored) {
+                    filename = encoded.group(1).trim();
+                }
+            }
+            if (filename == null) {
+                Matcher plain = Pattern.compile("filename\\s*=\\s*\\\"?([^;\\\"]+)\\\"?", Pattern.CASE_INSENSITIVE)
+                        .matcher(contentDisposition);
+                if (plain.find()) filename = plain.group(1).trim();
+            }
+        }
+        if (filename == null || filename.isEmpty()) filename = URLUtil.guessFileName(url, contentDisposition, mimeType);
+        filename = filename.replace('/', '_').replace('\\', '_').trim();
+        if (filename.isEmpty() || filename.equals(".") || filename.equals("..")) filename = "download";
+        return filename;
+    }
+
+    /** Adds an Android-friendly file picker to the touch viewer without changing the host web bundle. */
+    private void injectAndroidFilePicker(WebView view) {
+        String script = "(function(){"
+                + "if(document.getElementById('tailremoteAndroidFileControls'))return;"
+                + "const input=document.createElement('input');"
+                + "input.id='tailremoteAndroidFileInput';input.type='file';input.multiple=true;input.hidden=true;"
+                + "const controls=document.createElement('div');controls.id='tailremoteAndroidFileControls';"
+                + "controls.style.cssText='position:fixed;left:18px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:2147483647;"
+                + "display:flex;flex-direction:column;gap:10px;align-items:center;';"
+                + "const send=document.createElement('button');send.type='button';send.innerHTML='<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z\"/></svg>';"
+                + "send.setAttribute('aria-label','Gửi file');send.title='Gửi file lên host';"
+                + "const receive=document.createElement('button');receive.type='button';receive.innerHTML='<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z\"/></svg>';"
+                + "receive.setAttribute('aria-label','Nhận file');receive.title='Mở file đã nhận';"
+                + "for(const b of [send,receive]){b.style.cssText='width:48px;height:48px;padding:0;"
+                + "border:1px solid rgba(255,255,255,.2);border-radius:50%;background:rgba(17,17,20,.94);"
+                + "color:#f4f4f5;display:grid;place-items:center;box-shadow:0 4px 18px rgba(0,0,0,.35);';"
+                + "b.querySelector('svg').style.cssText='width:25px;height:25px;fill:currentColor;';"
+                + "b.onpointerdown=function(e){e.stopPropagation();};}"
+                + "send.onclick=function(e){e.preventDefault();e.stopPropagation();input.click();};"
+                + "const browser=document.createElement('div');browser.id='tailremoteAndroidFileBrowser';browser.hidden=true;"
+                + "browser.style.cssText='position:fixed;inset:0;z-index:2147483646;background:rgba(9,9,11,.98);"
+                + "padding:env(safe-area-inset-top) 18px env(safe-area-inset-bottom);font:16px sans-serif;color:#f4f4f5;';"
+                + "const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;height:64px;padding:0 2px;box-sizing:border-box;border-bottom:1px solid #27272a;';"
+                + "const up=document.createElement('button');up.innerHTML='<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z\"/></svg>';"
+                + "const title=document.createElement('strong');title.style.cssText='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2;font-size:20px;';"
+                + "const close=document.createElement('button');close.innerHTML='<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M18.3 5.71 12 12l6.3 6.29-1.41 1.42L10.59 13.41 4.29 19.71 2.88 18.3 9.17 12 2.88 5.7 4.29 4.29 10.59 10.59 16.89 4.29z\"/></svg>';"
+                + "for(const b of [up,close]){b.style.cssText='width:44px;height:44px;flex:0 0 44px;padding:0;border:0;border-radius:50%;background:#18181b;color:#f4f4f5;display:grid;place-items:center;line-height:1;';b.querySelector('svg').style.cssText='width:24px;height:24px;fill:currentColor;';}"
+                + "const list=document.createElement('div');list.style.cssText='overflow:auto;height:calc(100% - 58px);padding:10px 0;';"
+                + "head.append(up,title,close);browser.append(head,list);let currentPath='';"
+                + "function iconKind(item){if(item.type==='directory')return 'folder';const m=(item.mime||'').toLowerCase();"
+                + "if(m.startsWith('image/'))return 'image';if(m.startsWith('video/'))return 'video';"
+                + "if(m.startsWith('audio/'))return 'audio';if(m.includes('zip')||m.includes('rar')||m.includes('7z')||m.includes('tar'))return 'archive';"
+                + "if(m.includes('json')||m.includes('javascript')||m.includes('xml')||m.includes('text/'))return 'code';return 'file';}"
+                + "function iconSvg(kind){const p={folder:'M10 4H2c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h20c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-10l-2-2z',"
+                + "file:'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm1 7V3.5L18.5 9H15z',"
+                + "image:'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z',"
+                + "video:'M4 6h12v12H4V6zm14 3l4-2v10l-4-2V9z',audio:'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',"
+                + "archive:'M4 4h16v4H4V4zm1 6h14v10H5V10zm3 2v2h8v-2H8z',code:'M8 5l-7 7 7 7 1.4-1.4L3.8 12l5.6-5.6L8 5zm8 0l-1.4 1.4 5.6 5.6-5.6 5.6L16 19l7-7-7-7z'};"
+                + "return '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"'+(p[kind]||p.file)+'\"/></svg>';}"
+                + "function row(item){const b=document.createElement('button');b.type='button';"
+                + "b.style.cssText='display:block;width:100%;padding:15px 12px;margin:4px 0;border:0;border-radius:10px;"
+                + "background:#18181b;color:#f4f4f5;text-align:left;font:16px sans-serif;display:flex;align-items:center;gap:12px;';"
+                + "const icon=document.createElement('span');icon.innerHTML=iconSvg(iconKind(item));icon.style.cssText='width:28px;height:28px;display:grid;place-items:center;flex:0 0 28px;color:'+(item.type==='directory'?'#f4b942':'#a8c7fa')+';';"
+                + "icon.firstElementChild.style.cssText='width:28px;height:28px;fill:currentColor;';const name=document.createElement('span');name.textContent=item.name;"
+                + "name.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';b.append(icon,name);"
+                + "b.onclick=function(){if(item.type==='directory')load(item.path);else{const a=document.createElement('a');"
+                + "a.href='/api/files/download?token='+encodeURIComponent(item.token);a.download=item.name;document.body.append(a);a.click();a.remove();}};return b;}"
+                + "async function load(path){currentPath=path||'';title.textContent=currentPath||'Files trên host';up.disabled=!currentPath;list.textContent='Đang tải…';"
+                + "try{const r=await fetch('/api/files/browse?path='+encodeURIComponent(currentPath),{cache:'no-store'});"
+                + "if(!r.ok)throw new Error('browse');const data=await r.json();currentPath=data.path||'';title.textContent=currentPath||'Files trên host';"
+                + "up.disabled=!currentPath;list.textContent='';const items=Array.isArray(data.items)?data.items:[];"
+                + "if(!items.length){list.textContent='Thư mục trống';return;}items.forEach(function(item){list.append(row(item));});}"
+                + "catch(e){list.textContent='Không thể đọc thư mục trên host';}}"
+                + "up.onclick=function(){const p=currentPath.split('/').slice(0,-1).join('/');load(p);};"
+                + "close.onclick=function(){browser.hidden=true;};"
+                + "receive.onclick=function(e){e.preventDefault();e.stopPropagation();browser.hidden=false;load('');};"
+                + "input.onchange=async function(){const files=Array.from(input.files||[]);if(!files.length)return;"
+                + "send.disabled=true;const sendIcon=send.innerHTML;send.textContent='…';"
+                + "const id='android-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);"
+                + "try{for(const file of files){const r=await fetch('/api/files/upload',{method:'POST',headers:{"
+                + "'X-Filename':encodeURIComponent(file.name),'X-Destination':'downloads','X-Transfer-Id':id},body:file});"
+                + "if(!r.ok)throw new Error('upload');}send.textContent='✓';}"
+                + "catch(e){send.textContent='!';}"
+                + "setTimeout(function(){send.innerHTML=sendIcon;send.querySelector('svg').style.cssText='width:25px;height:25px;fill:currentColor;';send.disabled=false;input.value='';},1600);};"
+                + "controls.append(send,receive);document.body.append(input,controls,browser);"
+                + "})();";
+        view.evaluateJavascript(script, null);
     }
 
     @Override
@@ -366,8 +473,16 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST && pendingFileCallback != null) {
-            Uri[] results = resultCode == RESULT_OK && data != null && data.getData() != null
-                    ? new Uri[]{data.getData()} : null;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int count = data.getClipData().getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) results[i] = data.getClipData().getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
             pendingFileCallback.onReceiveValue(results);
             pendingFileCallback = null;
         }

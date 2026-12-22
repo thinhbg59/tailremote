@@ -2,6 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 struct HostRequest: Sendable {
     let method: String
@@ -423,6 +424,8 @@ actor HostHTTPServer {
             return .error("File is no longer available.", status: 404)
         }
         let encoded = entry.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "download"
+        let mimeType = UTType(filenameExtension: URL(fileURLWithPath: entry.name).pathExtension)?.preferredMIMEType
+            ?? "application/octet-stream"
         var asciiFallback = ""
         asciiFallback.reserveCapacity(entry.name.count)
         for ch in entry.name {
@@ -431,7 +434,7 @@ actor HostHTTPServer {
         return HostResponse(
             status: 200,
             headers: [
-                "content-type": "application/octet-stream",
+                "content-type": mimeType,
                 "cache-control": "no-store",
                 "x-frame-options": "DENY",
                 "content-disposition": "attachment; filename=\"\(asciiFallback)\"; filename*=UTF-8''\(encoded)"
