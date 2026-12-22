@@ -6,6 +6,20 @@ This document covers building TailRemote from source, signing/notarizing macOS r
 
 ## Build from Source
 
+### Android viewer
+The Android module is a small native WebView shell around the existing TailRemote WebRTC viewer. It keeps the viewer implementation shared with the web client while adding a saved host URL, Android fullscreen handling, file chooser support, downloads, and touch-friendly WebView configuration.
+
+Requirements are Android SDK 34, JDK 17, and a connected device with USB debugging enabled:
+
+```sh
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home
+export ANDROID_HOME=/path/to/Android/sdk
+gradle :android:assembleDebug
+adb install -r android/build/outputs/apk/debug/android-debug.apk
+```
+
+Launch `TailRemote` on the device, enter the host URL shown by the desktop host, and tap **Connect**. The last eight host URLs are saved locally and can be selected again from **Host gần đây**. The URL field also includes **Dán** and **Xóa** actions. The Android app uses the existing web viewer, so host-side WebRTC signaling and input behavior stay in one code path.
+
 ### macOS
 Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
 
