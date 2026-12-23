@@ -13,14 +13,14 @@ public class AndroidReleaseTest {
 
     private JSONObject metadata() throws JSONException {
         return new JSONObject().put("applicationId", BuildConfig.APPLICATION_ID)
-                .put("versionCode", 2).put("versionName", "0.2.0").put("sha256", HASH);
+                .put("versionCode", 3).put("versionName", "0.3.0").put("sha256", HASH);
     }
 
     @Test public void comparesAndroidCodesIndependentlyOfHostVersion() throws Exception {
         AndroidRelease release = new AndroidRelease(metadata().put("tag_name", "v2.4.1").toString());
         assertTrue(release.isNewerThan(1));
-        assertFalse(release.isNewerThan(2));
         assertFalse(release.isNewerThan(3));
+        assertFalse(release.isNewerThan(4));
     }
 
     @Test public void rejectsWrongPackageVersionAndDigest() throws Exception {

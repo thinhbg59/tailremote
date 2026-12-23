@@ -10,9 +10,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -46,11 +48,19 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.net.URLDecoder;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Android viewer shell for the existing TailRemote WebRTC viewer. */
 public final class MainActivity extends Activity {
@@ -67,6 +77,11 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingFileCallback;
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
+    private final ExecutorService devicesExecutor = Executors.newSingleThreadExecutor();
+    private int devicesLoadGeneration;
+    private LinearLayout devicesRows;
+    private TextView devicesStatus;
+    private Button devicesRefresh;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -88,40 +103,68 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(28), dp(36), dp(28), dp(24));
+        root.setPadding(dp(22), dp(28), dp(22), dp(24));
         root.setBackgroundColor(Color.rgb(9, 9, 11));
 
-        TextView title = text("TailRemote", 30, Color.rgb(244, 244, 245));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView appMark = text("T", 19, Color.rgb(9, 9, 11));
+        appMark.setGravity(Gravity.CENTER);
+        appMark.setTypeface(null, android.graphics.Typeface.BOLD);
+        appMark.setBackground(roundBackground(Color.rgb(96, 165, 250), 15, 0, 0));
+        titleRow.addView(appMark, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout titleStack = new LinearLayout(this);
+        titleStack.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("TailRemote", 24, Color.rgb(244, 244, 245));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        root.addView(title, new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout versionRow = new LinearLayout(this);
-        versionRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView subtitle = text("Android " + BuildConfig.VERSION_NAME, 14, Color.rgb(161, 161, 170));
-        versionRow.addView(subtitle, new LinearLayout.LayoutParams(0, -2, 1));
-        Button update = compactButton("Kiểm tra cập nhật");
+        TextView subtitle = text("Viewer  ·  Android " + BuildConfig.VERSION_NAME, 12, Color.rgb(161, 161, 170));
+        titleStack.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        titleStack.addView(subtitle, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams titleStackParams = new LinearLayout.LayoutParams(0, -2, 1);
+        titleStackParams.leftMargin = dp(12);
+        titleRow.addView(titleStack, titleStackParams);
+        Button update = compactButton("Cập nhật");
         update.setTextColor(Color.rgb(96, 165, 250));
-        versionRow.addView(update, new LinearLayout.LayoutParams(-2, dp(48)));
-        root.addView(versionRow, new LinearLayout.LayoutParams(-1, -2));
+        titleRow.addView(update, new LinearLayout.LayoutParams(-2, dp(42)));
+        root.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
         updater = new AppUpdater(this, update);
 
-        TextView instructions = text("Dán URL TailRemote của máy cần điều khiển. Ví dụ https://host:7443", 15, Color.rgb(161, 161, 170));
-        instructions.setPadding(0, dp(14), 0, dp(12));
-        root.addView(instructions, new LinearLayout.LayoutParams(-1, -2));
+        String saved = normalizeHostUrl(getPreferences(Context.MODE_PRIVATE).getString(LAST_URL, ""));
+        ArrayList<String> history = loadHostHistory();
+        if (saved != null && !saved.isEmpty() && isHttpUri(Uri.parse(saved)) && !history.contains(saved)) {
+            history.add(saved);
+        }
+
+        addDevicesSection(root, history);
+
+        LinearLayout connectionCard = new LinearLayout(this);
+        connectionCard.setOrientation(LinearLayout.VERTICAL);
+        connectionCard.setPadding(dp(14), dp(13), dp(14), dp(14));
+        connectionCard.setBackground(roundBackground(Color.rgb(19, 19, 23), 17, Color.rgb(43, 43, 50), 1));
+        LinearLayout.LayoutParams connectionCardParams = new LinearLayout.LayoutParams(-1, -2);
+        connectionCardParams.topMargin = dp(16);
+        root.addView(connectionCard, connectionCardParams);
+
+        TextView instructions = text("Kết nối bằng URL", 15, Color.rgb(244, 244, 245));
+        instructions.setTypeface(null, android.graphics.Typeface.BOLD);
+        connectionCard.addView(instructions, new LinearLayout.LayoutParams(-1, -2));
+        TextView instructionsSub = text("Dán URL TailRemote hoặc quét mã QR.", 12, Color.rgb(161, 161, 170));
+        instructionsSub.setPadding(0, dp(3), 0, dp(10));
+        connectionCard.addView(instructionsSub, new LinearLayout.LayoutParams(-1, -2));
 
         urlInput = new EditText(this);
         urlInput.setSingleLine(true);
-        urlInput.setTextSize(16);
+        urlInput.setTextSize(14);
         urlInput.setTextColor(Color.rgb(244, 244, 245));
         urlInput.setHintTextColor(Color.rgb(113, 113, 122));
         urlInput.setHint(DEFAULT_SCHEME_HINT);
         urlInput.setPadding(dp(14), 0, dp(14), 0);
+        urlInput.setBackground(roundBackground(Color.rgb(20, 20, 24), 12, Color.rgb(52, 52, 60), 1));
         urlInput.setSelectAllOnFocus(false);
-        String saved = getPreferences(Context.MODE_PRIVATE).getString(LAST_URL, "");
         Uri data = incoming;
         urlInput.setText(data != null && isHttpUri(data) ? data.toString() : saved);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(-1, dp(54));
-        root.addView(urlInput, inputParams);
+        connectionCard.addView(urlInput, inputParams);
 
         LinearLayout inputActions = new LinearLayout(this);
         inputActions.setOrientation(LinearLayout.HORIZONTAL);
@@ -133,10 +176,10 @@ public final class MainActivity extends Activity {
             urlInput.setText("");
             urlInput.requestFocus();
         });
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(96), dp(44));
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(0, dp(42), 1);
         actionParams.topMargin = dp(8);
         inputActions.addView(paste, actionParams);
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(dp(96), dp(44));
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(42), 1);
         clearParams.leftMargin = dp(8);
         clearParams.topMargin = dp(8);
         inputActions.addView(clear, clearParams);
@@ -145,54 +188,277 @@ public final class MainActivity extends Activity {
             scan.setVisibility(View.GONE);
         }
         scan.setOnClickListener(v -> scanQr());
-        LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(dp(96), dp(44));
+        LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(0, dp(42), 1);
         scanParams.leftMargin = dp(8);
         scanParams.topMargin = dp(8);
         inputActions.addView(scan, scanParams);
-        root.addView(inputActions, new LinearLayout.LayoutParams(-1, dp(52)));
-
-        ArrayList<String> history = loadHostHistory();
-        if (saved != null && !saved.isEmpty() && isHttpUri(Uri.parse(saved)) && !history.contains(saved)) {
-            history.add(saved);
-        }
-        if (!history.isEmpty()) {
-            TextView historyTitle = text("Host gần đây", 14, Color.rgb(161, 161, 170));
-            historyTitle.setPadding(0, dp(18), 0, dp(6));
-            root.addView(historyTitle, new LinearLayout.LayoutParams(-1, -2));
-            for (String host : history) {
-                Button historyButton = compactButton(host);
-                historyButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                historyButton.setSingleLine(true);
-                historyButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                historyButton.setTextSize(14);
-                historyButton.setOnClickListener(v -> {
-                    urlInput.setText(host);
-                    urlInput.setSelection(urlInput.length());
-                });
-                LinearLayout.LayoutParams historyParams = new LinearLayout.LayoutParams(-1, dp(44));
-                historyParams.bottomMargin = dp(6);
-                root.addView(historyButton, historyParams);
-            }
-        }
+        connectionCard.addView(inputActions, new LinearLayout.LayoutParams(-1, dp(50)));
 
         Button connect = new Button(this);
-        connect.setText("Connect");
-        connect.setTextSize(16);
+        connect.setText("Kết nối");
+        connect.setTextSize(14);
         connect.setTextColor(Color.rgb(9, 9, 11));
         connect.setAllCaps(false);
-        connect.setBackgroundColor(Color.rgb(96, 165, 250));
+        connect.setBackground(roundBackground(Color.rgb(96, 165, 250), 12, 0, 0));
         connect.setOnClickListener(v -> connect(urlInput.getText().toString()));
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, dp(52));
-        buttonParams.topMargin = dp(16);
-        root.addView(connect, buttonParams);
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, dp(48));
+        buttonParams.topMargin = dp(10);
+        connectionCard.addView(connect, buttonParams);
 
-        TextView note = text("WebRTC, touch controls, audio và fullscreen được giữ nguyên trong viewer.", 13, Color.rgb(113, 113, 122));
+        LinearLayout historyCard = new LinearLayout(this);
+        historyCard.setOrientation(LinearLayout.VERTICAL);
+        historyCard.setPadding(dp(14), dp(13), dp(14), dp(14));
+        historyCard.setBackground(roundBackground(Color.rgb(19, 19, 23), 17, Color.rgb(43, 43, 50), 1));
+        LinearLayout.LayoutParams historyCardParams = new LinearLayout.LayoutParams(-1, -2);
+        historyCardParams.topMargin = dp(16);
+        root.addView(historyCard, historyCardParams);
+
+        TextView historyTitle = text("Host gần đây", 15, Color.rgb(244, 244, 245));
+        historyTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        historyCard.addView(historyTitle, new LinearLayout.LayoutParams(-1, -2));
+        if (history.isEmpty()) {
+            TextView emptyHistory = text("Chưa có host nào được lưu.", 12, Color.rgb(161, 161, 170));
+            emptyHistory.setPadding(0, dp(8), 0, 0);
+            historyCard.addView(emptyHistory, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            for (String host : history) addHistoryRow(historyCard, host);
+        }
+
+        TextView note = text("WebRTC, touch controls, audio và fullscreen được giữ nguyên trong viewer.", 12, Color.rgb(113, 113, 122));
         note.setPadding(0, dp(18), 0, 0);
         root.addView(note, new LinearLayout.LayoutParams(-1, -2));
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(root, new ViewGroup.LayoutParams(-1, -1));
         setContentView(scroll);
+    }
+
+    private void addHistoryRow(LinearLayout historyCard, String host) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), 0, dp(6), 0);
+        row.setBackground(roundBackground(Color.rgb(27, 27, 32), 11, Color.rgb(43, 43, 50), 1));
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, dp(48));
+        rowParams.topMargin = dp(8);
+        historyCard.addView(row, rowParams);
+
+        Button hostButton = compactButton(host);
+        hostButton.setTextSize(12);
+        hostButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        hostButton.setSingleLine(true);
+        hostButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hostButton.setPadding(dp(4), 0, dp(4), 0);
+        hostButton.setBackgroundColor(Color.TRANSPARENT);
+        hostButton.setOnClickListener(v -> {
+            urlInput.setText(host);
+            urlInput.setSelection(urlInput.length());
+        });
+        row.addView(hostButton, new LinearLayout.LayoutParams(0, -1, 1));
+
+        Button connectButton = compactButton("Kết nối");
+        connectButton.setTextSize(12);
+        connectButton.setTextColor(Color.rgb(96, 165, 250));
+        connectButton.setOnClickListener(v -> connect(host));
+        row.addView(connectButton, new LinearLayout.LayoutParams(dp(86), dp(40)));
+    }
+
+    /** Shows the same peer list exposed by the Mac and Windows hubs. */
+    private void addDevicesSection(LinearLayout root, ArrayList<String> history) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setPadding(dp(14), dp(12), dp(14), dp(14));
+        section.setBackground(roundBackground(Color.rgb(19, 19, 23), 17, Color.rgb(43, 43, 50), 1));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text("My Devices", 16, Color.rgb(244, 244, 245));
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        devicesRefresh = compactButton("Làm mới");
+        devicesRefresh.setTextColor(Color.rgb(96, 165, 250));
+        devicesRefresh.setContentDescription("Làm mới danh sách thiết bị");
+        devicesRefresh.setOnClickListener(v -> refreshDevices(loadHostHistory()));
+        header.addView(devicesRefresh, new LinearLayout.LayoutParams(-2, dp(44)));
+        section.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        devicesStatus = text("Đang tìm thiết bị…", 12, Color.rgb(161, 161, 170));
+        devicesStatus.setPadding(0, dp(6), 0, dp(8));
+        section.addView(devicesStatus, new LinearLayout.LayoutParams(-1, -2));
+
+        devicesRows = new LinearLayout(this);
+        devicesRows.setOrientation(LinearLayout.VERTICAL);
+        section.addView(devicesRows, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(-1, -2);
+        sectionParams.topMargin = dp(18);
+        root.addView(section, sectionParams);
+        refreshDevices(history);
+    }
+
+    private void refreshDevices(ArrayList<String> history) {
+        final int generation = ++devicesLoadGeneration;
+        if (devicesRefresh != null) devicesRefresh.setEnabled(false);
+        if (devicesRows != null) devicesRows.removeAllViews();
+        if (history == null || history.isEmpty()) {
+            updateDevices(generation, Collections.emptyList(), "Kết nối một host để tìm các thiết bị của bạn.");
+            return;
+        }
+        if (devicesStatus != null) devicesStatus.setText("Đang tìm thiết bị…");
+        devicesExecutor.execute(() -> {
+            Map<String, DevicePeer> merged = new HashMap<>();
+            int successfulSources = 0;
+            for (String source : history) {
+                try {
+                    List<DevicePeer> peers = fetchPeers(source);
+                    successfulSources++;
+                    for (DevicePeer peer : peers) {
+                        String key = peer.id.isEmpty() ? (peer.url + "|" + peer.name) : peer.id;
+                        DevicePeer previous = merged.get(key);
+                        if (previous == null || peer.isBetterThan(previous)) merged.put(key, peer);
+                    }
+                } catch (Exception error) {
+                    Log.w("TailRemote", "Unable to load peers from " + source, error);
+                    // Another saved host may still provide the peer list.
+                }
+            }
+            ArrayList<DevicePeer> result = new ArrayList<>(merged.values());
+            Collections.sort(result, (left, right) -> {
+                if (left.available != right.available) return left.available ? -1 : 1;
+                return left.name.toLowerCase(Locale.US).compareTo(right.name.toLowerCase(Locale.US));
+            });
+            final String status;
+            if (successfulSources == 0) {
+                status = "Không thể tải danh sách. Kiểm tra kết nối Tailscale và thử lại.";
+            } else if (result.isEmpty()) {
+                status = "Chưa tìm thấy thiết bị TailRemote nào.";
+            } else {
+                status = result.size() + (result.size() == 1 ? " thiết bị" : " thiết bị");
+            }
+            runOnUiThread(() -> updateDevices(generation, result, status));
+        });
+    }
+
+    private void updateDevices(int generation, List<DevicePeer> peers, String status) {
+        if (generation != devicesLoadGeneration || devicesRows == null) return;
+        devicesRows.removeAllViews();
+        devicesStatus.setText(status);
+        if (devicesRefresh != null) devicesRefresh.setEnabled(true);
+        for (DevicePeer peer : peers) devicesRows.addView(deviceRow(peer));
+    }
+
+    private View deviceRow(DevicePeer peer) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(8), dp(10));
+        row.setBackground(roundBackground(Color.rgb(27, 27, 32), 12, Color.rgb(43, 43, 50), 1));
+
+        TextView icon = text(peer.isDesktop() ? "▣" : "▱", 21,
+                peer.available ? Color.rgb(96, 165, 250) : Color.rgb(113, 113, 122));
+        icon.setGravity(Gravity.CENTER);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(48)));
+
+        LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        TextView name = text(peer.name.isEmpty() ? "Thiết bị không tên" : peer.name, 13, Color.rgb(244, 244, 245));
+        name.setTypeface(null, android.graphics.Typeface.BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        details.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        TextView subtitle = text(peer.subtitle(), 11,
+                peer.available ? Color.rgb(134, 239, 172) : Color.rgb(161, 161, 170));
+        subtitle.setSingleLine(true);
+        subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        details.addView(subtitle, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(0, -2, 1);
+        detailsParams.leftMargin = dp(8);
+        row.addView(details, detailsParams);
+
+        if (peer.available && !peer.url.isEmpty()) {
+            Button connect = compactButton("Kết nối");
+            connect.setTextColor(Color.rgb(96, 165, 250));
+            connect.setOnClickListener(v -> connect(peer.url));
+            row.addView(connect, new LinearLayout.LayoutParams(dp(92), dp(44)));
+        }
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+        rowParams.bottomMargin = dp(6);
+        row.setLayoutParams(rowParams);
+        return row;
+    }
+
+    private List<DevicePeer> fetchPeers(String source) throws Exception {
+        Uri base = Uri.parse(source);
+        if (!isHttpUri(base) || base.getHost() == null) return Collections.emptyList();
+        Uri endpoint = new Uri.Builder().scheme(base.getScheme()).encodedAuthority(base.getEncodedAuthority())
+                .path("/api/peers").build();
+        HttpURLConnection connection = (HttpURLConnection) new URL(endpoint.toString()).openConnection();
+        connection.setConnectTimeout(3500);
+        connection.setReadTimeout(5000);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Accept", "application/json");
+        String cookies = CookieManager.getInstance().getCookie(source);
+        if (cookies != null && !cookies.isEmpty()) connection.setRequestProperty("Cookie", cookies);
+        try {
+            if (connection.getResponseCode() < 200 || connection.getResponseCode() >= 300) {
+                throw new java.io.IOException("HTTP " + connection.getResponseCode());
+            }
+            java.io.InputStream stream = connection.getInputStream();
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+            JSONArray array = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
+            ArrayList<DevicePeer> result = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                org.json.JSONObject item = array.optJSONObject(i);
+                if (item != null) result.add(DevicePeer.from(item));
+            }
+            return result;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static final class DevicePeer {
+        final String id;
+        final String name;
+        final String url;
+        final String os;
+        final String deviceType;
+        final boolean available;
+        final boolean viewing;
+        final int latencyMs;
+
+        private DevicePeer(String id, String name, String url, String os, String deviceType,
+                           boolean available, boolean viewing, int latencyMs) {
+            this.id = id;
+            this.name = name;
+            this.url = url;
+            this.os = os;
+            this.deviceType = deviceType;
+            this.available = available;
+            this.viewing = viewing;
+            this.latencyMs = latencyMs;
+        }
+
+        static DevicePeer from(org.json.JSONObject object) {
+            return new DevicePeer(object.optString("id", ""), object.optString("name", ""),
+                    object.optString("url", ""), object.optString("os", ""),
+                    object.optString("deviceType", "laptop"), object.optBoolean("available", false),
+                    object.optBoolean("viewing", false), object.optInt("latencyMs", -1));
+        }
+
+        boolean isBetterThan(DevicePeer other) {
+            return (available && !other.available) || (!url.isEmpty() && other.url.isEmpty());
+        }
+
+        boolean isDesktop() { return "desktop".equalsIgnoreCase(deviceType); }
+
+        String subtitle() {
+            if (viewing) return "Đang được điều khiển";
+            if (!available) return "Ngoại tuyến";
+            if (latencyMs >= 0) return "Trực tuyến · " + latencyMs + " ms";
+            return "Trực tuyến";
+        }
     }
 
     private void connect(String raw) {
@@ -250,7 +516,7 @@ public final class MainActivity extends Activity {
         try {
             JSONArray array = new JSONArray(encoded);
             for (int i = 0; i < array.length() && history.size() < MAX_HOST_HISTORY; i++) {
-                String value = array.optString(i, "").trim();
+                String value = normalizeHostUrl(array.optString(i, ""));
                 Uri uri = Uri.parse(value);
                 if (!value.isEmpty() && isHttpUri(uri) && uri.getHost() != null && !history.contains(value)) {
                     history.add(value);
@@ -263,6 +529,7 @@ public final class MainActivity extends Activity {
     }
 
     private void saveHostUrl(String value) {
+        value = normalizeHostUrl(value);
         ArrayList<String> history = loadHostHistory();
         history.remove(value);
         history.add(0, value);
@@ -275,16 +542,34 @@ public final class MainActivity extends Activity {
                 .apply();
     }
 
+    private static String normalizeHostUrl(String value) {
+        String normalized = value == null ? "" : value.trim();
+        while (normalized.length() > 0 && normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
+    }
+
     private Button compactButton(String label) {
         Button button = new Button(this);
         button.setText(label);
         button.setTextColor(Color.rgb(244, 244, 245));
-        button.setTextSize(14);
+        button.setTextSize(13);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(10), 0, dp(10), 0);
-        button.setBackgroundColor(Color.rgb(24, 24, 27));
+        button.setMinHeight(0);
+        button.setMinWidth(0);
+        button.setPadding(dp(12), 0, dp(12), 0);
+        button.setBackground(roundBackground(Color.rgb(24, 24, 28), 11, Color.rgb(52, 52, 60), 1));
         return button;
+    }
+
+    private GradientDrawable roundBackground(int fillColor, int radiusDp, int strokeColor, int strokeWidthDp) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fillColor);
+        background.setCornerRadius(dp(radiusDp));
+        if (strokeWidthDp > 0) background.setStroke(dp(strokeWidthDp), strokeColor);
+        return background;
     }
 
     private void showViewer(Uri uri) {
@@ -508,6 +793,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        devicesLoadGeneration++;
+        devicesExecutor.shutdownNow();
         if (updater != null) updater.close();
         super.onDestroy();
     }
