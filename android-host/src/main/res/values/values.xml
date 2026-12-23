@@ -1,0 +1,10 @@
+<resources>
+    <string name="control_description">Cho phép thiết bị đã ghép nối chạm, vuốt và dùng các phím điều hướng khi bạn bật điều khiển cho phiên chia sẻ. Dịch vụ không đọc nội dung cửa sổ.</string>
+    <style name="HostTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#69DCC4</item>
+        <item name="android:windowBackground">#0D141C</item>
+        <item name="android:statusBarColor">#0D141C</item>
+        <item name="android:navigationBarColor">#0D141C</item>
+    </style>
+</resources>

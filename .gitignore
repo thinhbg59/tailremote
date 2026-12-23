@@ -9,3 +9,5 @@ dist/
 tailrtc/.deps/
 /.gradle
 /android/build
+
+/android-host/build/

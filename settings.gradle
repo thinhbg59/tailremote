@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "TailRemote"
 include(":android")
+include(":android-host")

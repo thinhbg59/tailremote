@@ -598,6 +598,20 @@ export function initSession({
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr);
+      // Android's full ICE agent can also initiate checks to the viewer. Include
+      // local candidates in the single offer, with a bound for slow interfaces.
+      if (host.platform === 'android' && pc.iceGatheringState !== 'complete') {
+        await new Promise((resolve) => {
+          const finish = () => {
+            clearTimeout(timer);
+            pc.removeEventListener('icegatheringstatechange', changed);
+            resolve();
+          };
+          const changed = () => { if (pc.iceGatheringState === 'complete') finish(); };
+          const timer = setTimeout(finish, 600);
+          pc.addEventListener('icegatheringstatechange', changed);
+        });
+      }
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {

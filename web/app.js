@@ -308,6 +308,28 @@ function startViewer() {
   }
   refreshPin();
 
+  function configureAndroidHost() {
+    document.body.classList.add('android-host');
+    toolbar.querySelectorAll('[data-android-action]').forEach((button) => button.remove());
+    const actions = host.control
+      ? [['back', '◁', 'Back'], ['home', '○', 'Home'], ['recents', '□', 'Recent apps']]
+      : [['view', 'View only', 'View only']];
+    for (const [action, icon, label] of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.androidAction = action;
+      button.textContent = icon;
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.disabled = !host.control;
+      button.onclick = () => {
+        getCurrent()?.sendRaw('android:' + action);
+        restoreStageFocus(button);
+      };
+      toolbar.insertBefore(button, $('displayButton'));
+    }
+  }
+
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
@@ -399,6 +421,11 @@ function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.hdr = Boolean(prefs.hdr);
+    if (host.platform === 'android') {
+      prefs.audio = false;
+      prefs.touch = 'direct';
+      configureAndroidHost();
+    }
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';

@@ -633,6 +633,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     closeSoftKeyboard,
     isSoftKeyboardOpen,
   } = installTouchInput({
+    isAndroidHost: () => getHost()?.platform === 'android',
     stage,
     zoom,
     touchViewer,

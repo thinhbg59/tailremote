@@ -13,6 +13,7 @@ export function mouseGain(frameWidth, speedPxPerMs) {
 }
 
 export function installTouchInput({
+  isAndroidHost = () => false,
   stage,
   zoom,
   touchViewer,
@@ -530,6 +531,11 @@ export function installTouchInput({
         gesture.target = target;
         if (target) {
           state.pos = target;
+          if (isAndroidHost()) {
+            gesture.drag = true;
+            pointer('down', 0, modifiers());
+            return;
+          }
           holdTimer = setTimeout(() => {
             if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;
             gesture.drag = true;

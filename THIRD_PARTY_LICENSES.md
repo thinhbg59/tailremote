@@ -2,11 +2,13 @@
 
 TailRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
 
-TailRemote links against the following third-party open-source library:
+TailRemote uses these third-party open-source libraries.
 
 | Component | Platform | License | Source |
 |---|---|---|---|
 | **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
+| **WebRTC Android SDK** | Android Host | BSD-3-Clause | https://github.com/webrtc-sdk/android |
+| **ZXing Core** | Android Host, Android Viewer | Apache-2.0 | https://github.com/zxing/zxing |
 
 ### Optional Runtime Downloads (Not Bundled)
 

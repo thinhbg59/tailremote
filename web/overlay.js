@@ -384,7 +384,7 @@ export function initOverlay({
         }
         return;
       }
-      if (curSession.id) {
+      if (curSession.id && getHost()?.platform !== 'android') {
         const nowMs = Date.now();
         if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= 5000) {
           hudPathSession = curSession;

@@ -2046,3 +2046,12 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
     transition-delay: 0s !important;
   }
 }
+
+/* Android shares one physical screen and accepts touch gestures and navigation. */
+.android-host :is(#displayButton, #displaySwitcher, #qualityButton, #sound, #mouseButton, #mouseDock, #dockKeyboard, #keyBar) {
+  display: none !important;
+}
+.android-host #toolbar [data-android-action]:enabled {
+  min-width: 40px;
+  font-size: 20px;
+}

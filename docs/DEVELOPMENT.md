@@ -6,6 +6,9 @@ This document covers building TailRemote from source, signing/notarizing macOS r
 
 ## Build from Source
 
+### Android host
+The [standalone Android Host](../android-host/README.md) shares the phone screen with the web viewer. Build its debug APK with `gradle :android-host:packageAndroidHost`. The output is `dist/android-host/TailRemote-android-host.apk`.
+
 ### Android viewer
 The Android module is a small native WebView shell around the existing TailRemote WebRTC viewer. It keeps the viewer implementation shared with the web client while adding a saved host URL, Android fullscreen handling, file chooser support, downloads, and touch-friendly WebView configuration.
 
